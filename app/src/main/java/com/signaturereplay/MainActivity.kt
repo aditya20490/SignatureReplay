@@ -1,13 +1,14 @@
 package com.signaturereplay
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.drawable.ColorDrawable
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Bundle
@@ -15,9 +16,10 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
+import android.view.Window
+import android.view.WindowManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -28,56 +30,32 @@ class MainActivity : Activity() {
     private val REQ_CAMERA = 11
     private val REQ_PICK = 12
 
-    private lateinit var listBox: LinearLayout
-    private lateinit var status: TextView
+    private lateinit var col: LinearLayout
     private var cameraUri: Uri? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         cameraUri = savedInstanceState?.getString("camUri")?.let { Uri.parse(it) }
 
+        window.statusBarColor = C.BG
+        window.navigationBarColor = C.BG
+
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(C.BG)
             fitsSystemWindows = true
+            isVerticalScrollBarEnabled = false
         }
-        val col = LinearLayout(this).apply {
+        col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(40))
+            setPadding(dp(16), dp(8), dp(16), dp(48))
         }
         scroll.addView(col)
-
-        col.addView(TextView(this).apply {
-            text = "Signature Replay"
-            textSize = 26f
-            setTextColor(Color.WHITE)
-        })
-
-        status = TextView(this).apply {
-            textSize = 15f
-            setPadding(0, dp(10), 0, dp(10))
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        }
-        col.addView(status)
-
-        col.addView(button("📷  Scan signature (camera)") { openCamera() })
-        col.addView(button("🖼  Pick photo from gallery") { openGallery() })
-
-        col.addView(TextView(this).apply {
-            text = "Saved signatures"
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            setPadding(0, dp(22), 0, dp(8))
-        })
-        listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(listBox)
-
         setContentView(scroll)
     }
 
     override fun onResume() {
         super.onResume()
-        refreshStatus()
-        refreshList()
+        render()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -85,96 +63,233 @@ class MainActivity : Activity() {
         cameraUri?.let { outState.putString("camUri", it.toString()) }
     }
 
-    private fun button(label: String, onClick: () -> Unit): Button = Button(this).apply {
-        text = label
-        isAllCaps = false
-        setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(8) }
+    // ---------- iOS style building blocks ----------
+
+    private fun group(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(C.CARD, dp(14).toFloat())
     }
 
-    private fun refreshStatus() {
-        if (ReplayAccessibilityService.instance != null) {
-            status.text = "Accessibility: ON ✅"
-            status.setTextColor(Color.rgb(129, 199, 132))
-        } else {
-            status.text = "Accessibility: OFF ❌  (tap here to turn on Signature Replay)"
-            status.setTextColor(Color.rgb(239, 154, 154))
+    private fun addRow(g: LinearLayout, r: View) {
+        if (g.childCount > 0) {
+            val line = View(this).apply { setBackgroundColor(C.SEP) }
+            g.addView(line, LinearLayout.LayoutParams(MATCH, 1).apply { marginStart = dp(62) })
         }
+        g.addView(r)
     }
 
-    // ---------- list ----------
+    private fun section(title: String): TextView =
+        label(title.uppercase(), 13f, C.SECOND).apply { setPadding(dp(16), dp(26), dp(16), dp(8)) }
 
-    private fun refreshList() {
-        listBox.removeAllViews()
+    private fun footer(text: String): TextView =
+        label(text, 13f, C.SECOND).apply { setPadding(dp(16), dp(8), dp(16), 0) }
+
+    private fun tile(kind: Int, color: Int): FrameLayout = FrameLayout(this).apply {
+        background = rounded(color, dp(8).toFloat())
+        addView(IconView(this@MainActivity, kind), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+    }
+
+    private fun row(
+        leading: View?,
+        title: String,
+        detail: String?,
+        detailColor: Int,
+        onClick: () -> Unit
+    ): LinearLayout {
+        val r = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56)
+            setPadding(dp(16), dp(8), dp(14), dp(8))
+        }
+        if (leading != null) r.addView(leading)
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(label(title, 17f))
+        if (detail != null) {
+            texts.addView(label(detail, 13f, detailColor).apply { setPadding(0, dp(2), 0, 0) })
+        }
+        r.addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+            if (leading != null) marginStart = dp(14)
+        })
+        r.addView(IconView(this, IconView.CHEVRON, C.CHEV), LinearLayout.LayoutParams(dp(12), dp(18)))
+        r.pressable(onClick)
+        return r
+    }
+
+    // ---------- main screen ----------
+
+    private fun render() {
+        col.removeAllViews()
+
+        col.addView(label("Signatures", 34f, Color.WHITE, 2).apply {
+            setPadding(dp(4), dp(18), 0, dp(14))
+        })
+
+        val add = group()
+        addRow(add, row(tile(IconView.CAMERA, C.BLUE), "Scan with Camera",
+            "Signature on plain white paper", C.SECOND) { openCamera() })
+        addRow(add, row(tile(IconView.PHOTO, C.GREEN), "Choose from Photos",
+            null, C.SECOND) { openGallery() })
+        col.addView(add)
+
+        col.addView(section("Access"))
+        val on = ReplayAccessibilityService.instance != null
+        val acc = group()
+        addRow(acc, row(
+            tile(IconView.TOUCH, if (on) C.GREEN else C.ORANGE),
+            "Overlay & Touch Access",
+            if (on) "On" else "Off · tap to turn on",
+            if (on) C.GREEN else C.RED
+        ) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+        col.addView(acc)
+        if (!on) {
+            col.addView(footer(
+                "Greyed out? Open Settings › Apps › Signature Replay › ⋮ › Allow restricted settings, then try again."
+            ))
+        }
+
+        col.addView(section("My Signatures"))
         val all = SignatureStore.loadAll(this)
+        val g = group()
         if (all.isEmpty()) {
-            listBox.addView(TextView(this).apply {
-                text = "Nothing saved yet. Scan your signature first."
-                setTextColor(Color.GRAY)
-            })
-            return
-        }
-        for (s in all) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(Color.rgb(26, 26, 26))
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(8) }
-                setOnClickListener { options(s) }
-            }
-            val pv = SigView(this).apply { sig = s }
-            row.addView(pv, LinearLayout.LayoutParams(dp(120), dp(60)))
-            row.addView(TextView(this).apply {
-                text = s.name
-                textSize = 17f
-                setTextColor(Color.WHITE)
-                setPadding(dp(14), 0, 0, 0)
-            })
-            listBox.addView(row)
-        }
-    }
-
-    private fun options(s: Sig) {
-        AlertDialog.Builder(this)
-            .setTitle(s.name)
-            .setItems(arrayOf("Use as overlay", "Rename", "Delete")) { _, which ->
-                when (which) {
-                    0 -> startOverlay(s)
-                    1 -> rename(s)
-                    2 -> {
-                        SignatureStore.delete(this, s.id)
-                        refreshList()
-                    }
+            g.addView(label("No signatures yet.\nScan one to get started.", 15f, C.SECOND).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(28), dp(16), dp(28))
+            }, LinearLayout.LayoutParams(MATCH, WRAP))
+        } else {
+            for (s in all) {
+                val pv = SigView(this).apply {
+                    sig = s
+                    inkWidth = 3f
                 }
+                val thumb = FrameLayout(this).apply {
+                    background = rounded(C.CARD2, dp(8).toFloat())
+                    addView(pv, FrameLayout.LayoutParams(MATCH, MATCH))
+                    layoutParams = LinearLayout.LayoutParams(dp(84), dp(44))
+                }
+                addRow(g, row(thumb, s.name,
+                    "Smoothing: ${ReplayAccessibilityService.LEVELS[s.smooth]}", C.SECOND) {
+                    editSheet(s, false)
+                })
             }
-            .show()
+        }
+        col.addView(g)
     }
 
-    private fun rename(s: Sig) {
+    // ---------- bottom sheet ----------
+
+    private fun bottomDialog(content: View): Dialog {
+        val d = Dialog(this)
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        d.setContentView(content)
+        d.window?.let { w ->
+            w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            w.setLayout(MATCH, WRAP)
+            w.setGravity(Gravity.BOTTOM)
+            val a = w.attributes
+            a.windowAnimations = android.R.style.Animation_InputMethod
+            w.attributes = a
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        return d
+    }
+
+    private fun editSheet(s: Sig, isNew: Boolean) {
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(C.CARD, dp(24).toFloat())
+            setPadding(dp(18), dp(18), dp(18), dp(14))
+        }
+        outer.addView(card)
+        val dialog = bottomDialog(outer)
+
+        card.addView(label(if (isNew) "New Signature" else "Edit Signature", 17f, Color.WHITE, 1).apply {
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(MATCH, WRAP))
+
         val et = EditText(this).apply {
             setText(s.name)
-            setSelectAllOnFocus(true)
+            setTextColor(Color.WHITE)
+            setHintTextColor(C.SECOND)
+            hint = "Name"
+            textSize = 17f
+            setSingleLine(true)
+            background = rounded(C.CARD2, dp(12).toFloat())
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setSelectAllOnFocus(isNew)
         }
-        AlertDialog.Builder(this)
-            .setTitle("Rename")
-            .setView(et)
-            .setPositiveButton("Save") { _, _ ->
-                val n = et.text.toString().trim()
-                if (n.isNotEmpty()) {
-                    s.name = n
-                    SignatureStore.save(this, s)
-                    refreshList()
+        card.addView(et, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(14) })
+
+        val pv = SigView(this).apply {
+            sig = s
+            inkWidth = 4f
+        }
+        val pvBox = FrameLayout(this).apply { background = rounded(C.CARD2, dp(14).toFloat()) }
+        pvBox.addView(pv, FrameLayout.LayoutParams(MATCH, MATCH))
+        card.addView(pvBox, LinearLayout.LayoutParams(MATCH, dp(150)).apply { topMargin = dp(12) })
+
+        card.addView(label("SMOOTHING", 12f, C.SECOND).apply { setPadding(dp(4), dp(16), 0, dp(6)) })
+        card.addView(Segmented(this, ReplayAccessibilityService.LEVELS.toList(), s.smooth) { lvl ->
+            s.smooth = lvl
+            pv.invalidate()
+        }, LinearLayout.LayoutParams(MATCH, WRAP))
+        card.addView(label(
+            "Turns shaky, jagged lines into flowing handwriting.", 12f, C.SECOND
+        ).apply { setPadding(dp(4), dp(8), 0, 0) })
+
+        var saveOnDismiss = !isNew
+        fun saveNow() {
+            s.name = et.text.toString().trim().ifEmpty { "Signature" }
+            SignatureStore.save(this, s)
+        }
+
+        if (isNew) {
+            card.addView(bigButton("Save Signature", C.BLUE) {
+                saveNow()
+                saveOnDismiss = false
+                dialog.dismiss()
+                render()
+            })
+            card.addView(bigButton("Discard", C.CARD2, C.BLUE) {
+                saveOnDismiss = false
+                dialog.dismiss()
+            })
+        } else {
+            card.addView(bigButton("Show Overlay", C.BLUE) {
+                saveNow()
+                dialog.dismiss()
+                startOverlay(s)
+            })
+            card.addView(bigButton("Done", C.CARD2, C.BLUE) {
+                saveNow()
+                dialog.dismiss()
+            })
+            var armed = false
+            val del = bigButton("Delete Signature", C.CARD2, C.RED) { }
+            del.pressable {
+                if (!armed) {
+                    armed = true
+                    del.text = "Tap again to delete"
+                } else {
+                    saveOnDismiss = false
+                    SignatureStore.delete(this, s.id)
+                    dialog.dismiss()
+                    render()
                 }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            card.addView(del)
+        }
+
+        dialog.setOnDismissListener {
+            if (saveOnDismiss) saveNow()
+            render()
+        }
+        dialog.show()
     }
 
     private fun startOverlay(s: Sig) {
@@ -250,37 +365,11 @@ class MainActivity : Activity() {
                         Toast.LENGTH_LONG
                     ).show()
                 } else {
-                    askSave(res)
+                    val n = SignatureStore.loadAll(this).size + 1
+                    editSheet(Sig(SignatureStore.newId(), "Signature $n", res.aspect, res.strokes, 2), true)
                 }
             }
         }.start()
-    }
-
-    private fun askSave(res: SignatureExtractor.Result) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(10), dp(20), 0)
-        }
-        val pv = SigView(this).apply {
-            sig = Sig("", "", res.aspect, res.strokes)
-        }
-        box.addView(pv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(160)))
-        val et = EditText(this).apply {
-            setText("Signature ${SignatureStore.loadAll(this@MainActivity).size + 1}")
-            setSelectAllOnFocus(true)
-        }
-        box.addView(et)
-
-        AlertDialog.Builder(this)
-            .setTitle("Signature found")
-            .setView(box)
-            .setPositiveButton("Save") { _, _ ->
-                val n = et.text.toString().trim().ifEmpty { "Signature" }
-                SignatureStore.save(this, Sig(SignatureStore.newId(), n, res.aspect, res.strokes))
-                refreshList()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun decode(uri: Uri): Bitmap? {
