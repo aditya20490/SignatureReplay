@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Signature Replay</string>
+    <string name="accessibility_desc">Shows a floating signature box over other apps and replays your saved signature by performing the touch gestures for you.</string>
+</resources>
