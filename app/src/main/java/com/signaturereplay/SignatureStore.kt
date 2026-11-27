@@ -11,8 +11,29 @@ class Sig(
     val id: String,
     var name: String,
     val aspect: Float, // width / height of the bounding box
-    val strokes: List<List<Pair<Float, Float>>>
-)
+    val strokes: List<List<Pair<Float, Float>>>,
+    smooth: Int = 2
+) {
+    /** 0 = raw, 1 = low, 2 = medium, 3 = high */
+    var smooth: Int = smooth
+        set(value) {
+            field = value
+            cache = null
+        }
+
+    private var cache: List<List<Pair<Float, Float>>>? = null
+    private var cacheLevel = -1
+
+    /** The strokes actually drawn and replayed (smoothing applied). */
+    fun playable(): List<List<Pair<Float, Float>>> {
+        val c = cache
+        if (c != null && cacheLevel == smooth) return c
+        val r = Smoother.apply(strokes, aspect, smooth)
+        cache = r
+        cacheLevel = smooth
+        return r
+    }
+}
 
 object SignatureStore {
 
@@ -26,6 +47,7 @@ object SignatureStore {
         o.put("id", sig.id)
         o.put("name", sig.name)
         o.put("aspect", sig.aspect.toDouble())
+        o.put("smooth", sig.smooth)
         val strokes = JSONArray()
         for (s in sig.strokes) {
             val arr = JSONArray()
@@ -71,7 +93,8 @@ object SignatureStore {
             o.getString("id"),
             o.getString("name"),
             o.getDouble("aspect").toFloat(),
-            strokes
+            strokes,
+            o.optInt("smooth", 2)
         )
     }
 }
